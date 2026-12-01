@@ -16,10 +16,11 @@ import os
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Annotated, Any
 
 import httpx
 from mcp.server.fastmcp import Context, FastMCP
+from pydantic import Field
 
 from . import __version__
 from .cache import SqliteCache
@@ -181,16 +182,30 @@ def _format_error(exc: Exception) -> str:
 @mcp.tool(
     name="lookup_by_cadastral",
     description=(
-        "Get the public characteristics of a Russian cadastral object by"
-        " cadastral number (formatted XX:XX:XXXXXXX:XXXX, for example"
-        " 77:01:0001066:1234). Returns area, year built, cadastral cost,"
-        " permitted use and address. Open data only — no owner PII."
+        "Look up a Russian cadastral object by number, such as 77:01:0001066:1234. Returns "
+        "public characteristics when available, including address, area, permitted use, "
+        "cadastral value, source and retrieval date. Read-only lookup with no API key. Uses a "
+        "local cache or the public NSPD geoportal, with PKK as a fallback. The response is "
+        "reference data; official EGRN extracts and owners' identities are outside this "
+        "tool's scope. Use lookup_by_address if the cadastral number is unknown. Use "
+        "get_cadastral_value for the value and available cached history."
     ),
 )
 async def tool_lookup_by_cadastral(
     ctx: Context,
-    cadastral_number: str,
-    include_geometry: bool = False,
+    cadastral_number: Annotated[
+        str,
+        Field(description=(
+            "A string of four colon-separated digit groups, with 6–7 digits in the "
+            "third group."
+        )),
+    ],
+    include_geometry: Annotated[
+        bool,
+        Field(description=(
+            "Bypass the cached object when true. The result may omit geometry."
+        )),
+    ] = False,
 ) -> CadastralObjectInfo:
     try:
         return await _lookup_by_cadastral(
