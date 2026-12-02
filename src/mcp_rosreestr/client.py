@@ -18,13 +18,17 @@ KeyError. Contract tests against the live API run separately in CI.
 from __future__ import annotations
 
 import logging
+import ssl
 from datetime import date, datetime
 from typing import Any, Final
 
 import httpx
 
 from .errors import (
+    RosreestrAccessDeniedError,
     RosreestrApiError,
+    RosreestrCertificateError,
+    RosreestrError,
     RosreestrNotFoundError,
     RosreestrParseError,
     RosreestrRateLimited,
@@ -114,6 +118,15 @@ def _classify_object_type(category: Any) -> str:
     return _NSPD_CATEGORY_TO_TYPE.get(key, "unknown")
 
 
+def _is_certificate_error(exc: Exception) -> bool:
+    cause: BaseException | None = exc
+    while cause is not None:
+        if isinstance(cause, ssl.SSLCertVerificationError) or "CERTIFICATE_VERIFY_FAILED" in str(cause):
+            return True
+        cause = cause.__cause__ or cause.__context__
+    return False
+
+
 # --- Client -------------------------------------------------------------------
 
 
@@ -153,13 +166,23 @@ class RosreestrClient:
     # ------------------------------------------------------------------ HTTP
 
     async def _get_json(self, url: str, params: dict[str, Any] | None = None) -> Any:
+        source = "НСПД" if url.startswith(NSPD_BASE_URL + "/") else "ПКК"
         try:
             response = await self._client.get(url, params=params)
         except httpx.TimeoutException as exc:
-            raise RosreestrTimeoutError(f"timeout while requesting {url}") from exc
+            raise RosreestrTimeoutError(f"{source}: истекло время ожидания ответа.") from exc
         except httpx.HTTPError as exc:
-            raise RosreestrApiError(f"transport error for {url}: {exc}") from exc
+            if _is_certificate_error(exc):
+                raise RosreestrCertificateError(
+                    f"{source}: не удалось подтвердить сертификат TLS. Поиск не выполнен."
+                ) from exc
+            raise RosreestrApiError(f"{source}: не удалось подключиться к источнику.") from exc
 
+        if response.status_code in {401, 403}:
+            raise RosreestrAccessDeniedError(
+                f"{source}: источник отказал в доступе (HTTP {response.status_code}). Поиск не выполнен.",
+                status_code=response.status_code,
+            )
         if response.status_code == 404:
             raise RosreestrNotFoundError(f"resource not found at {url}")
         if response.status_code == 429:
@@ -172,21 +195,16 @@ class RosreestrClient:
                 f"upstream throttled requests at {url}",
                 retry_after_sec=retry_seconds,
             )
-        if response.status_code >= 500:
+        if not response.is_success:
             raise RosreestrApiError(
-                f"upstream {url} returned HTTP {response.status_code}",
-                status_code=response.status_code,
-            )
-        if response.status_code >= 400:
-            raise RosreestrApiError(
-                f"upstream {url} returned HTTP {response.status_code}",
+                f"{source}: источник вернул HTTP {response.status_code}.",
                 status_code=response.status_code,
             )
 
         try:
             return response.json()
         except ValueError as exc:
-            raise RosreestrParseError(f"non-JSON response from {url}: {exc}") from exc
+            raise RosreestrParseError(f"{source}: получен ответ в неподдерживаемом формате.") from exc
 
     # ------------------------------------------------------------------ NSPD
 
@@ -208,9 +226,7 @@ class RosreestrClient:
             "query": query,
             "limit": limit,
         }
-        data = await self._get_json(url, params=params)
-        features = self._extract_features(data)
-        return features
+        return await self._get_nspd_features(url, params)
 
     async def lookup_at_point(
         self,
@@ -233,24 +249,36 @@ class RosreestrClient:
             "query": f"{lat},{lon}",
             "limit": 10,
         }
-        data = await self._get_json(url, params=params)
+        return await self._get_nspd_features(url, params)
+
+    async def _get_nspd_features(self, url: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        try:
+            data = await self._get_json(url, params=params)
+        except RosreestrNotFoundError as exc:
+            raise RosreestrApiError(
+                "НСПД: адрес сервиса поиска недоступен (HTTP 404). Поиск не выполнен.", status_code=404
+            ) from exc
         return self._extract_features(data)
 
     @staticmethod
     def _extract_features(data: Any) -> list[dict[str, Any]]:
         """Normalise NSPD response shapes ``{data:{features:[...]}}`` /
         ``{features:[...]}`` / ``[...]``."""
+        features = data
         if isinstance(data, dict):
-            if "features" in data and isinstance(data["features"], list):
-                return data["features"]
-            inner = data.get("data")
-            if isinstance(inner, dict) and isinstance(inner.get("features"), list):
-                return inner["features"]
-            if isinstance(inner, list):
-                return inner
-        if isinstance(data, list):
-            return data
-        return []
+            status = str(data.get("status", ""))
+            if (
+                data.get("error") or data.get("errors") or data.get("success") is False
+                or (len(status) == 3 and status[0] in "45" and status.isascii() and status.isdigit())
+            ):
+                raise RosreestrParseError("НСПД: источник сообщил об ошибке поиска.")
+            features = data.get("features")
+            if not isinstance(features, list):
+                inner = data.get("data")
+                features = inner.get("features") if isinstance(inner, dict) else inner
+        if not isinstance(features, list) or not all(isinstance(item, dict) for item in features):
+            raise RosreestrParseError("НСПД: получен ответ в неподдерживаемом формате.")
+        return features
 
     # ------------------------------------------------------------------ PKK
 
@@ -282,10 +310,12 @@ class RosreestrClient:
         cadastral_number: str,
     ) -> dict[str, Any]:
         """Fetch raw object metadata, trying NSPD first, then PKK."""
+        primary_error: RosreestrError | None = None
         try:
             features = await self.search_nspd(cadastral_number, limit=1)
         except (RosreestrApiError, RosreestrTimeoutError, RosreestrParseError) as exc:
-            logger.warning("NSPD lookup failed for %s: %s; trying PKK", cadastral_number, exc)
+            logger.warning("NSPD lookup failed (%s); trying PKK", type(exc).__name__)
+            primary_error = exc
             features = []
 
         if features:
@@ -294,6 +324,8 @@ class RosreestrClient:
         pkk = await self.fetch_pkk_object(cadastral_number)
         if pkk:
             return {"source": "pkk_fallback", "feature": pkk}
+        if primary_error is not None:
+            raise primary_error
 
         raise RosreestrNotFoundError(
             f"cadastral object {cadastral_number!r} not found in NSPD or PKK"

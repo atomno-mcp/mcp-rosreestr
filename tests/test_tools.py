@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 import respx
 
 from mcp_rosreestr.client import NSPD_BASE_URL, PKK_BASE_URL
-from mcp_rosreestr.errors import RosreestrNotFoundError, RosreestrValidationError
+from mcp_rosreestr.errors import (
+    RosreestrAccessDeniedError,
+    RosreestrNotFoundError,
+    RosreestrValidationError,
+)
 from mcp_rosreestr.tools import (
     ToolContext,
     get_cadastral_value,
@@ -15,7 +21,6 @@ from mcp_rosreestr.tools import (
     lookup_by_coords,
 )
 from tests.conftest import load_fixture
-
 
 # ---------------------------------------------------------------- 5.1 cadastral
 
@@ -91,7 +96,26 @@ async def test_lookup_by_address_empty_returns_warning(tool_ctx: ToolContext) ->
         result = await lookup_by_address(tool_ctx, "Несуществующий 1, кв 99")
 
     assert result.results == []
-    assert result.warnings and "DaData" in result.warnings[0]
+    assert result.warnings == ["НСПД не вернула совпадений по этому адресу."]
+
+
+@pytest.mark.asyncio
+async def test_lookup_by_address_ignores_legacy_unverified_empty_cache(tool_ctx: ToolContext) -> None:
+    address = "Несуществующий 1, кв 99"
+    tool_ctx.cache.set_address(
+        address,
+        {
+            "query": address, "query_normalized": address, "results": [], "took_ms": 0,
+            "source": "nspd", "warnings": ["address not found in NSPD; consider DaData fallback"],
+        },
+        source="nspd",
+        cache_until=datetime.now(UTC) + timedelta(days=1),
+        object_types=[],
+    )
+    with respx.mock(assert_all_called=True) as mock:
+        mock.get(f"{NSPD_BASE_URL}/api/geoportal/v2/search/geoportal").respond(403)
+        with pytest.raises(RosreestrAccessDeniedError):
+            await lookup_by_address(tool_ctx, address)
 
 
 @pytest.mark.asyncio

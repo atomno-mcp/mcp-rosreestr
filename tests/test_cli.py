@@ -12,10 +12,13 @@ from typing import Any
 import httpx
 import pytest
 import respx
+from mcp.shared.memory import create_connected_server_and_client_session
 
-from mcp_rosreestr import __version__
+from mcp_rosreestr import __version__, server
+from mcp_rosreestr.cache import SqliteCache
+from mcp_rosreestr.client import RosreestrClient
 from mcp_rosreestr.constants import ENV_LOG_LEVEL
-from mcp_rosreestr import server
+from mcp_rosreestr.tools import ToolContext
 
 
 @pytest.fixture(autouse=True)
@@ -48,6 +51,49 @@ def fake_run(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     monkeypatch.setattr(server.mcp, "run", _fake_run)
     return captured
+
+
+@pytest.mark.parametrize("tool_name,arguments", [
+    ("lookup_by_address", {"address": "Synthetic test address"}),
+    ("lookup_by_coords", {"lat": 55.0, "lon": 37.0}),
+])
+@pytest.mark.parametrize("fixture,expected", [
+    ("tls", "RosreestrCertificateError"),
+    ("denied", "RosreestrAccessDeniedError"),
+    ("missing_route", "HTTP 404"),
+    ("non_json", "RosreestrParseError"),
+    ("valid_empty", None),
+])
+async def test_mcp_search_distinguishes_bad_source_from_empty(monkeypatch, tool_name, arguments, fixture, expected):
+    def upstream(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET" and request.url.scheme == "https"
+        assert request.url.host == "nspd.gov.ru"
+        assert request.url.path == "/api/geoportal/v2/search/geoportal"
+        if fixture == "tls":
+            raise httpx.ConnectError("CERTIFICATE_VERIFY_FAILED: synthetic private details")
+        if fixture == "denied":
+            return httpx.Response(403, text="synthetic private details")
+        if fixture == "missing_route":
+            return httpx.Response(404)
+        if fixture == "non_json":
+            return httpx.Response(200, text="synthetic private details")
+        return httpx.Response(200, json={"data": {"features": []}})
+
+    def build_context():
+        cache = SqliteCache(":memory:")
+        http = httpx.AsyncClient(transport=httpx.MockTransport(upstream), trust_env=False)
+        return ToolContext(RosreestrClient(http), cache), http, cache
+
+    monkeypatch.setattr(server, "build_tool_context", build_context)
+    async with create_connected_server_and_client_session(server.mcp) as session:
+        result = await session.call_tool(tool_name, arguments)
+    if expected is None:
+        assert not result.isError and result.structuredContent["results"] == []
+    else:
+        assert result.isError and result.structuredContent is None
+        response = " ".join(block.text for block in result.content if block.type == "text")
+        assert expected in response
+        assert "synthetic private details" not in response and "Traceback" not in response
 
 
 class TestHelp:

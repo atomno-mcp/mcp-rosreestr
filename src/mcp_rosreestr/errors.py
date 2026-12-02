@@ -27,6 +27,14 @@ class RosreestrApiError(RosreestrError):
         self.status_code = status_code
 
 
+class RosreestrCertificateError(RosreestrApiError):
+    """The upstream TLS certificate could not be verified."""
+
+
+class RosreestrAccessDeniedError(RosreestrApiError):
+    """The upstream refused to serve the request."""
+
+
 class RosreestrTimeoutError(RosreestrError):
     """Upstream did not respond within the configured timeout."""
 
@@ -35,11 +43,11 @@ class RosreestrParseError(RosreestrError):
     """Upstream responded but the payload could not be parsed."""
 
 
-class RosreestrUpstreamUnavailable(RosreestrError):
+class RosreestrUpstreamUnavailable(RosreestrError):  # noqa: N818 - public exception name
     """All known upstreams (NSPD primary, PKK fallback) are unreachable."""
 
 
-class RosreestrRateLimited(RosreestrError):
+class RosreestrRateLimited(RosreestrError):  # noqa: N818 - public exception name
     """Upstream is throttling our requests; retry later."""
 
     def __init__(self, message: str, retry_after_sec: float | None = None) -> None:

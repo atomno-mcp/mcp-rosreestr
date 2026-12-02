@@ -20,13 +20,14 @@ from typing import Annotated, Any
 
 import httpx
 from mcp.server.fastmcp import Context, FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import Field
 
 from . import __version__
 from .cache import SqliteCache
 from .client import DEFAULT_TIMEOUT, DEFAULT_USER_AGENT, RosreestrClient
 from .constants import ENV_LOG_LEVEL
-from .errors import RosreestrError
+from .errors import RosreestrAccessDeniedError, RosreestrCertificateError, RosreestrError
 from .schemas import (
     AddressLookupResult,
     CadastralObjectInfo,
@@ -174,9 +175,11 @@ def _ctx(ctx: Context) -> ToolContext:
     return lifespan_ctx
 
 
-def _format_error(exc: Exception) -> str:
-    name = type(exc).__name__
-    return f"{name}: {exc}"
+def _format_error(exc: RosreestrError) -> str:
+    message = f"{type(exc).__name__}: {exc}"
+    if isinstance(exc, (RosreestrCertificateError, RosreestrAccessDeniedError)):
+        message += " Для ручной проверки можно открыть официальный портал НСПД: https://nspd.gov.ru/"
+    return message
 
 
 @mcp.tool(
@@ -214,7 +217,7 @@ async def tool_lookup_by_cadastral(
             include_geometry=include_geometry,
         )
     except RosreestrError as exc:
-        raise RuntimeError(_format_error(exc)) from exc
+        raise ToolError(_format_error(exc)) from None
 
 
 @mcp.tool(
@@ -222,7 +225,8 @@ async def tool_lookup_by_cadastral(
     description=(
         "Find Russian cadastral objects matching a free-text address."
         " Searches the public NSPD geoportal index. Returns up to `limit`"
-        " hits with cadastral numbers and a confidence score."
+        " hits with cadastral numbers and a confidence score. An empty successful result"
+        " means the source returned no matches. A TLS failure or access refusal is a tool error."
     ),
 )
 async def tool_lookup_by_address(
@@ -239,7 +243,7 @@ async def tool_lookup_by_address(
             object_types=object_types,
         )
     except RosreestrError as exc:
-        raise RuntimeError(_format_error(exc)) from exc
+        raise ToolError(_format_error(exc)) from None
 
 
 @mcp.tool(
@@ -247,7 +251,8 @@ async def tool_lookup_by_address(
     description=(
         "Show Russian cadastral objects (parcels and buildings) at a given"
         " geographic point. Coordinates are WGS84 (EPSG:4326). Useful for"
-        " 'what's at this dot on the map' lookups."
+        " 'what's at this dot on the map' lookups. An empty successful result"
+        " means the source returned no matches. A TLS failure or access refusal is a tool error."
     ),
 )
 async def tool_lookup_by_coords(
@@ -266,7 +271,7 @@ async def tool_lookup_by_coords(
             object_types=object_types,
         )
     except RosreestrError as exc:
-        raise RuntimeError(_format_error(exc)) from exc
+        raise ToolError(_format_error(exc)) from None
 
 
 @mcp.tool(
@@ -285,7 +290,7 @@ async def tool_get_cadastral_value(
     try:
         return await _get_cadastral_value(_ctx(ctx), cadastral_number)
     except RosreestrError as exc:
-        raise RuntimeError(_format_error(exc)) from exc
+        raise ToolError(_format_error(exc)) from None
 
 
 # ---------------------------------------------------------------------------

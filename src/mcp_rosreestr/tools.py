@@ -16,12 +16,12 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from .cache import SqliteCache
 from .client import RosreestrClient
 from .errors import (
-    RosreestrNotFoundError,
+    RosreestrParseError,
     RosreestrValidationError,
 )
 from .schemas import (
@@ -39,6 +39,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_TTL_LIVE_SECONDS: int = 24 * 3600
 DEFAULT_TTL_STATIC_SECONDS: int = 7 * 24 * 3600
+_ADDRESS_NO_MATCH = "НСПД не вернула совпадений по этому адресу."
 
 
 @dataclass(slots=True)
@@ -52,7 +53,7 @@ class ToolContext:
 
 
 def _now_utc() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 # ---------------------------------------------------------------- 5.1 cadastral
@@ -126,7 +127,7 @@ async def lookup_by_address(
     started = time.monotonic()
     if not address or len(address.strip()) < 8:
         raise RosreestrValidationError(
-            "address must contain at least 8 characters; got %r" % address
+            f"address must contain at least 8 characters; got {address!r}"
         )
     if not 1 <= int(limit) <= 20:
         raise RosreestrValidationError("limit must be between 1 and 20")
@@ -135,7 +136,8 @@ async def lookup_by_address(
     object_types = object_types or []
 
     cached = ctx.cache.get_address(query, object_types)
-    if cached is not None:
+    # Older clients could store a malformed response as a successful empty search.
+    if cached is not None and (cached.get("results") or cached.get("warnings") == [_ADDRESS_NO_MATCH]):
         try:
             return AddressLookupResult.model_validate(cached)
         except Exception:
@@ -146,6 +148,8 @@ async def lookup_by_address(
     hits: list[AddressLookupHit] = []
     for feature in features:
         props = feature.get("properties") or feature.get("attrs") or {}
+        if not isinstance(props, dict):
+            continue
         kn = (
             props.get("cad_num")
             or props.get("cadastralNumber")
@@ -175,13 +179,16 @@ async def lookup_by_address(
             )
         )
 
+    if features and not hits:
+        raise RosreestrParseError("НСПД: полученные карточки не удалось прочитать.")
+
     result = AddressLookupResult(
         query=query,
         query_normalized=query,
         results=hits,
         source="nspd",
         took_ms=int((time.monotonic() - started) * 1000),
-        warnings=[] if hits else ["address not found in NSPD; consider DaData fallback"],
+        warnings=[] if hits else [_ADDRESS_NO_MATCH],
     )
 
     cache_until = _now_utc() + timedelta(seconds=ctx.ttl_static_seconds * 4)  # ~30 days
@@ -229,6 +236,8 @@ async def lookup_by_coords(
     hits: list[PointLookupHit] = []
     for feature in features:
         props = feature.get("properties") or feature.get("attrs") or {}
+        if not isinstance(props, dict):
+            continue
         kn = (
             props.get("cad_num")
             or props.get("cadastralNumber")
@@ -260,6 +269,9 @@ async def lookup_by_coords(
                 or None,
             )
         )
+
+    if features and not hits:
+        raise RosreestrParseError("НСПД: полученные карточки не удалось прочитать.")
 
     return PointLookupResult(
         lat=lat,

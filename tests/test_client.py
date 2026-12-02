@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ssl
+
 import httpx
 import pytest
 import respx
@@ -13,8 +15,11 @@ from mcp_rosreestr.client import (
     _classify_object_type,
 )
 from mcp_rosreestr.errors import (
+    RosreestrAccessDeniedError,
     RosreestrApiError,
+    RosreestrCertificateError,
     RosreestrNotFoundError,
+    RosreestrParseError,
     RosreestrRateLimited,
     RosreestrTimeoutError,
 )
@@ -117,6 +122,44 @@ async def test_search_nspd_4xx_becomes_api_error(rr_client: RosreestrClient) -> 
         mock.get(f"{NSPD_BASE_URL}/api/geoportal/v2/search/geoportal").respond(400)
         with pytest.raises(RosreestrApiError):
             await rr_client.search_nspd("garbage")
+
+
+@pytest.mark.asyncio
+async def test_search_nspd_preserves_tls_failure_through_httpx() -> None:
+    def tls_failure(request: httpx.Request) -> httpx.Response:
+        try:
+            raise ssl.SSLCertVerificationError("synthetic private TLS details")
+        except ssl.SSLCertVerificationError as exc:
+            raise httpx.ConnectError("synthetic transport details", request=request) from exc
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(tls_failure)) as http:
+        with pytest.raises(RosreestrCertificateError, match="сертификат TLS") as raised:
+            await RosreestrClient(http).search_nspd("test address")
+    assert "synthetic" not in str(raised.value)
+
+
+@pytest.mark.asyncio
+async def test_cadastral_empty_fallback_preserves_primary_access_denial(rr_client: RosreestrClient) -> None:
+    with respx.mock(assert_all_called=True) as mock:
+        mock.get(f"{NSPD_BASE_URL}/api/geoportal/v2/search/geoportal").respond(
+            403, text="synthetic denied response",
+        )
+        mock.get(f"{PKK_BASE_URL}/api/features/5/99:99:9999999:9999").respond(
+            200, json={"status": 200, "features": []},
+        )
+        with pytest.raises(RosreestrAccessDeniedError, match="HTTP 403") as raised:
+            await rr_client.get_object_by_cadastral("99:99:9999999:9999")
+    assert raised.value.status_code == 403
+    assert "synthetic" not in str(raised.value)
+
+
+@pytest.mark.parametrize("body", [{"message": "blocked"}, {"status": "403", "data": {"features": []}}])
+@pytest.mark.asyncio
+async def test_search_nspd_invalid_response_is_not_empty(rr_client: RosreestrClient, body: dict) -> None:
+    with respx.mock(assert_all_called=True) as mock:
+        mock.get(f"{NSPD_BASE_URL}/api/geoportal/v2/search/geoportal").respond(200, json=body)
+        with pytest.raises(RosreestrParseError):
+            await rr_client.search_nspd("test address")
 
 
 @pytest.mark.asyncio

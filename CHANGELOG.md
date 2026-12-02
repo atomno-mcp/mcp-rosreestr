@@ -14,6 +14,12 @@ the project follows [Semantic Versioning](https://semver.org/).
 - CLI: `mcp-rosreestr` (stdio), `mcp-rosreestr doctor` for health-check.
 - Tests: pytest + respx HTTP mocks.
 
+## [0.1.7] — 2026-12-02
+
+### Fixed
+- Поиск по адресу и координатам различает сбой проверки TLS, отказ источника и нечитаемый ответ. Пустая выдача означает успешный ответ без совпадений.
+- Если НСПД не ответила, поиск по кадастровому номеру сохраняет причину сбоя при пустом ответе ПКК.
+
 ## [0.1.1] — 2026-07-06
 
 ### Changed
@@ -22,3 +28,5 @@ the project follows [Semantic Versioning](https://semver.org/).
   (copyright, контактные URL, User-Agent).
 
 ## [0.1.0] — 2026-07-06
+
+[0.1.7]: https://github.com/atomno-mcp/mcp-rosreestr/compare/v0.1.6...v0.1.7
