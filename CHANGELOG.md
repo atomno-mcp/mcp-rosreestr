@@ -14,6 +14,12 @@ the project follows [Semantic Versioning](https://semver.org/).
 - CLI: `mcp-rosreestr` (stdio), `mcp-rosreestr doctor` for health-check.
 - Tests: pytest + respx HTTP mocks.
 
+## [0.1.8] — 2027-01-01
+
+### Fixed
+
+- В описании отделили установку клиента от получения сведений. Программный доступ к данным Росреестра не подтверждён. Ссылку на карту НСПД для ручной сверки перенесли в начало инструкции.
+
 ## [0.1.7] — 2026-12-02
 
 ### Fixed
@@ -29,4 +35,5 @@ the project follows [Semantic Versioning](https://semver.org/).
 
 ## [0.1.0] — 2026-07-06
 
+[0.1.8]: https://github.com/atomno-mcp/mcp-rosreestr/releases/tag/v0.1.8
 [0.1.7]: https://github.com/atomno-mcp/mcp-rosreestr/compare/v0.1.6...v0.1.7

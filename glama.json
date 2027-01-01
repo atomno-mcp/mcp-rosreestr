@@ -4,5 +4,5 @@
     "atomnos"
   ],
   "name": "mcp-rosreestr",
-  "description": "MCP server for Russian Rosreestr cadastral data: lookup by number, address or coordinates."
+  "description": "Rosreestr cadastral MCP client. Automated data access is unconfirmed. Verify on the NSPD map."
 }

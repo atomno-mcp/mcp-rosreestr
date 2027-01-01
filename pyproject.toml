@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "atomno-mcp-rosreestr"
-version = "0.1.7"
-description = "MCP server for Russian Rosreestr open cadastral data: lookup by cadastral number / address / coordinates, cadastral value with history."
+version = "0.1.8"
+description = "Rosreestr cadastral MCP client. Automated data access is unconfirmed. Verify on the NSPD map."
 readme = "README.md"
 license = { text = "MIT" }
 authors = [

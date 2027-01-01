@@ -2,20 +2,22 @@
 
 # mcp-rosreestr
 
-MCP-сервер Росреестра: объект по кадастровому номеру, адресу или координатам, кадастровая стоимость с историей. Только открытые сведения, без данных о собственниках.
+**Программный доступ к данным Росреестра не подтверждён.** Установка клиента позволяет запустить инструменты, но не гарантирует ответ источника. Для ручной сверки найдите объект по кадастровому номеру или адресу на [карте НСПД](https://nspd.gov.ru/).
 
-Russian cadastral data for AI agents.
+Rosreestr cadastral MCP client. Automated data access is unconfirmed. Verify on the NSPD map.
 
 [![PyPI version](https://img.shields.io/pypi/v/atomno-mcp-rosreestr.svg)](https://pypi.org/project/atomno-mcp-rosreestr/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![MCP-compatible](https://img.shields.io/badge/MCP-compatible-blue.svg)](https://modelcontextprotocol.io/)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 
-Открытые данные Росреестра через НСПД (Национальная система пространственных данных, `nspd.gov.ru`); Публичная кадастровая карта — запасной источник.
+Клиент обращается к Национальной системе пространственных данных (НСПД). Для поиска по кадастровому номеру предусмотрен и резервный запрос к Публичной кадастровой карте.
 
-Часть семейства MCP-серверов **atomno** ([atomno-mcp.ru](https://atomno-mcp.ru)). Открытый MIT — никакой PII собственников, только публичные характеристики объекта.
+[Статус доступа в Атомно](https://atomno-mcp.ru/mcp/rosreestr/). Клиент предназначен для публичных характеристик объекта, без данных о собственниках.
 
-## Что умеет
+## Инструменты клиента
+
+Ниже описаны возможные результаты при успешном ответе источника. Состав полей зависит от объекта.
 
 | Тул | Что делает |
 |---|---|
@@ -31,9 +33,9 @@ Russian cadastral data for AI agents.
 - `RosreestrAccessDeniedError` означает, что источник отказал в доступе (HTTP 401 или 403).
 - `RosreestrParseError` означает, что ответ или карточки источника не удалось прочитать.
 
-При сбое сертификата или отказе результат поиска неизвестен. Для ручной проверки можно открыть [официальный портал НСПД](https://nspd.gov.ru/) и попробовать поиск на карте.
+При ошибке доступа или разбора ответа результат поиска неизвестен.
 
-## Быстрый старт
+## Локальный запуск клиента
 
 ```bash
 # Через uvx (рекомендуется — без установки)
@@ -89,7 +91,7 @@ atomno-mcp-rosreestr --transport http --port 8000  # сетевой трансп
 atomno-mcp-rosreestr --check-config
 ```
 
-Выведет состояние локального кэша и доступность upstream-сервисов (NSPD, PKK).
+Команда проверяет локальный кэш и HTTP-ответы главных страниц НСПД и ПКК. Даже при статусе `OK` успешное получение сведений об объекте не подтверждено.
 
 ## Конфигурация (env vars)
 
@@ -103,7 +105,7 @@ Canonical-имена — с префиксом `MCP_ROSREESTR_`. Legacy `ROSREES
 | `MCP_ROSREESTR_CACHE_TTL_STATIC` | TTL «статичных» данных (площадь, год) в секундах | `604800` (7 дней) |
 | `MCP_ROSREESTR_USER_AGENT` | Кастомный User-Agent для upstream | `atomno-mcp-rosreestr/<version> ...` |
 | `MCP_ROSREESTR_LOG_LEVEL` | Уровень логирования (`DEBUG`…`CRITICAL`) | `INFO` |
-| `MCP_ROSREESTR_API_KEY` | Pro-фичи (не требуется для open client) | — |
+| `MCP_ROSREESTR_API_KEY` | Четыре перечисленных инструмента не используют этот ключ | — |
 
 ## Источники данных
 
